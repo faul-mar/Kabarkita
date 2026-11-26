@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KabarKita</title>
+<style>
+:root{--bg:#f6f3fc;--panel:#fff;--fg:#211833;--line:#e5def2;--accent:#6b3fd4;--mine:#e4d8ff;--muted:#6d6482}
+@media (prefers-color-scheme:dark){:root{--bg:#140f20;--panel:#1e1830;--fg:#efeaff;--line:#322a48;--accent:#8b64ec;--mine:#43307a;--muted:#a79ec0;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main{height:100%;max-width:700px;margin:auto;display:flex;flex-direction:column}
+header{background:var(--accent);color:#fff;padding:14px 16px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:8px}
+input,button{font:inherit;color:inherit;border-radius:12px;border:1px solid var(--line);padding:10px 12px;background:var(--panel)}
+button{cursor:pointer}.pri{background:var(--accent);color:#fff;border:0;font-weight:700}
+#join{display:flex;flex-direction:column;gap:10px;padding:24px 16px}
+#chat{flex:1;display:flex;flex-direction:column;min-height:0}
+#msgs{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:80%;align-self:flex-start;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{align-self:flex-end;background:var(--mine)}
+.m b{display:block;font-size:13px;color:var(--accent)}.m img{display:block;max-width:100%;max-height:260px;border-radius:8px}
+.m small{display:block;text-align:right;color:var(--muted);font-size:11px}
+#form{display:flex;gap:6px;padding:10px;background:var(--panel)}#text{flex:1;min-width:0}
+#err{color:#d33;padding:0 16px;margin:4px 0}
+</style>
+</head>
+<body>
+<main>
+<header><span id="title">KabarKita</span><button id="out" hidden>Keluar</button></header>
+<p id="err" role="alert"></p>
+<form id="join">
+<label for="name">Nama kamu</label><input id="name" maxlength="30" required>
+<label for="room">Kode ruang (sama dengan temanmu, minimal 8 karakter)</label><input id="room" minlength="8" maxlength="40" pattern="[A-Za-z0-9_\-]+" required>
+<button class="pri">Masuk</button>
+</form>
+<div id="chat" hidden>
+<div id="msgs" aria-live="polite"></div>
+<form id="form">
+<button type="button" id="pb">Foto</button><input type="file" id="file" accept="image/*" hidden>
+<input id="text" maxlength="2000" placeholder="Tulis pesan" autocomplete="off">
+<button class="pri">Kirim</button>
+</form>
+</div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyDeKeexghkO3vJCF_u1k1GmqEMzys26aAU",
+  authDomain: "kaberkita.firebaseapp.com",
+  projectId: "kaberkita",
+  storageBucket: "kaberkita.firebasestorage.app",
+  messagingSenderId: "556618418419",
+  appId: "1:556618418419:web:cfee0a5a204a1964f7cf86"
+};
+
+const $ = id => document.getElementById(id);
+const fail = m => $('err').textContent = m;
+let auth, db, col, stop, name;
+
+if (firebaseConfig.apiKey.startsWith('ISI_')) fail('Konfigurasi Firebase belum diisi.');
+else if (!window.firebase) fail('Firebase gagal dimuat. Cek internet.');
+else { firebase.initializeApp(firebaseConfig); auth = firebase.auth(); db = firebase.firestore(); }
+
+function show(doc) {
+  const d = doc.data(), e = document.createElement('div'), mine = d.uid === auth.currentUser.uid;
+  e.className = 'm' + (mine ? ' me' : '');
+  const b = document.createElement('b'); b.textContent = d.name; e.append(b);
+  if (d.img && d.img.startsWith('data:image/jpeg;base64,')) {
+    const i = new Image(); i.alt = 'Foto'; i.onload = () => $('msgs').scrollTop = 1e9; i.src = d.img; e.append(i);
+  } else e.append(d.text);
+  const t = document.createElement('small');
+  t.textContent = (d.at ? d.at.toDate().toLocaleTimeString('id-ID', {hour:'2-digit', minute:'2-digit'}) : '') +
+    (mine ? (doc.metadata.hasPendingWrites ? ' 🕓' : ' ✓') : '');
+  e.append(t); return e;
+}
+
+$('join').onsubmit = async ev => {
+  ev.preventDefault();
+  if (!auth) return;
+  fail('');
+  try {
+    await auth.signInAnonymously();
+    name = $('name').value.trim() || 'Tanpa nama';
+    const room = $('room').value;
+    col = db.collection('rooms').doc(room).collection('messages');
+    stop = col.orderBy('at').limitToLast(100).onSnapshot({includeMetadataChanges: true},
+      s => { $('msgs').replaceChildren(...s.docs.map(show)); $('msgs').scrollTop = 1e9; },
+      e => fail('Gagal memuat pesan: ' + e.message));
+    $('title').textContent = 'Ruang: ' + room;
+    $('join').hidden = true; $('chat').hidden = false; $('out').hidden = false;
+  } catch (e) { fail('Gagal masuk: ' + e.message); }
+};
+
+function send(text, img) {
+  col.add({uid: auth.currentUser.uid, name, text, img, at: firebase.firestore.FieldValue.serverTimestamp()})
+    .catch(e => fail('Pesan gagal terkirim: ' + e.message));
+}
+$('form').onsubmit = e => { e.preventDefault(); const x = $('text').value.trim(); if (!x) return; $('text').value = ''; send(x, ''); };
+$('pb').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const f = $('file').files[0]; $('file').value = ''; if (!f) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => {
+    const k = Math.min(1, 700 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+    c.width = im.width * k; c.height = im.height * k;
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    const data = c.toDataURL('image/jpeg', .6);
+    data.length > 700000 ? fail('Foto terlalu besar.') : send('', data);
+  };
+  im.onerror = () => fail('File itu bukan foto yang bisa dibaca.');
+  im.src = url;
+};
+$('out').onclick = () => { stop && stop(); location.reload(); };
+</script>
+</body>
+  </html>
